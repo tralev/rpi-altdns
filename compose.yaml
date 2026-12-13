@@ -7,8 +7,10 @@
 # (setup.sh checks they are free); container addresses below and in a few
 # config files depend on them.
 #
-# Published ports listen on IPv4 only ("0.0.0.0:"): if this machine has a
-# public IPv6 address, nothing here becomes reachable through it.
+# Published ports listen on IPv4 only (BIND_IP in .env, default 0.0.0.0 =
+# every IPv4 address): if this machine has a public IPv6 address, nothing
+# here becomes reachable through it. Set BIND_IP to LAN_IP when something
+# else already listens on 127.0.0.53:53 (Ubuntu's systemd-resolved, WSL).
 #
 # Start order and restarts are done by systemd (systemd/: one altdns@<service>
 # unit per container, order in systemd/deps.conf), so every service has
@@ -79,8 +81,8 @@ services:
       altdns:
         ipv4_address: 172.30.53.2
     ports:
-      - "0.0.0.0:53:53/tcp"
-      - "0.0.0.0:53:53/udp"
+      - "${BIND_IP:-0.0.0.0}:53:53/tcp"
+      - "${BIND_IP:-0.0.0.0}:53:53/udp"
     environment:
       TZ: ${TZ:-Etc/UTC}
       FTLCONF_dns_upstreams: "172.30.53.3#53"
@@ -245,8 +247,8 @@ services:
     # names looked up inside the pod (by the proxy) go through Pi-hole
     dns: [172.30.53.2]
     ports:
-      - "0.0.0.0:1080:1080"   # SOCKS5 (overlay-proxy)
-      - "0.0.0.0:8118:8118"   # HTTP proxy (overlay-proxy)
+      - "${BIND_IP:-0.0.0.0}:1080:1080"   # SOCKS5 (overlay-proxy)
+      - "${BIND_IP:-0.0.0.0}:8118:8118"   # HTTP proxy (overlay-proxy)
     cap_add: [NET_ADMIN]
     devices: ["/dev/net/tun:/dev/net/tun"]
     sysctls:
@@ -389,7 +391,7 @@ services:
       altdns-ui:
         ipv4_address: 172.30.54.25
     ports:
-      - "0.0.0.0:4242:4242"   # Reticulum transport for home devices (Sideband etc.)
+      - "${BIND_IP:-0.0.0.0}:4242:4242"   # Reticulum transport for home devices (Sideband etc.)
     environment:
       MESHCHAT_LISTEN: 172.30.54.25
       RNS_RPC_KEY: ${RNS_RPC_KEY:?set RNS_RPC_KEY in .env (run setup.sh)}
@@ -467,7 +469,7 @@ services:
       altdns:
         ipv4_address: 172.30.53.40
     dns: [172.30.53.2]
-    ports: ["0.0.0.0:8180:8180"]
+    ports: ["${BIND_IP:-0.0.0.0}:8180:8180"]
     volumes:
       - webone-data:/etc/webone.conf.d   # its CA for old-browser HTTPS
     tmpfs:
@@ -486,7 +488,7 @@ services:
       altdns:
         ipv4_address: 172.30.53.41
     dns: [172.30.53.2]
-    ports: ["0.0.0.0:8181:8181"]
+    ports: ["${BIND_IP:-0.0.0.0}:8181:8181"]
     shm_size: 256m
     tmpfs:
       - /tmp:size=256m,uid=10041,gid=10041
@@ -508,7 +510,7 @@ services:
       altdns:
         ipv4_address: 172.30.53.42
     dns: [172.30.53.2]
-    ports: ["0.0.0.0:8182:8182"]
+    ports: ["${BIND_IP:-0.0.0.0}:8182:8182"]
     shm_size: 256m
     tmpfs:
       - /tmp:size=256m
@@ -526,7 +528,7 @@ services:
     networks:
       altdns:
         ipv4_address: 172.30.53.43
-    ports: ["0.0.0.0:8183:8183"]
+    ports: ["${BIND_IP:-0.0.0.0}:8183:8183"]
     environment:
       WAYBACK_DATE: ${WAYBACK_DATE:-20011025}
     mem_limit: 128m
@@ -571,8 +573,8 @@ services:
       altdns-ui:
         ipv4_address: 172.30.54.4
     ports:
-      - "0.0.0.0:80:80"
-      - "0.0.0.0:443:443"
+      - "${BIND_IP:-0.0.0.0}:80:80"
+      - "${BIND_IP:-0.0.0.0}:443:443"
     environment:
       LOCAL_DOMAIN: ${LOCAL_DOMAIN}
       LAN_IP: ${LAN_IP}

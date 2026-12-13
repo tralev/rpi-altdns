@@ -24,7 +24,7 @@ starts the containers in dependency order at boot.
 | System | Debian 13 "trixie" or Raspberry Pi OS based on it, 64-bit (arm64 or amd64) |
 | Disk | About 12 GB free for Docker images |
 | Network | A fixed address for the machine (a DHCP reservation in your router) |
-| Free ports | 53, 80, 443, 1080, 4242, 8118, 8180-8183 |
+| Free ports | 53, 80, 443, 1080, 4242, 8118, 8180-8183 (on `BIND_IP`, see Settings) |
 
 ## Install
 
@@ -54,6 +54,7 @@ line in `/boot/firmware/cmdline.txt` and reboot.
 |---|---|---|
 | `LAN_IP` | This machine's fixed address | detected |
 | `LAN_CIDR` | Home network range(s) allowed to use the overlay proxy | detected |
+| `BIND_IP` | Address the ports listen on: `0.0.0.0` (all IPv4) or `LAN_IP`. Use `LAN_IP` on Ubuntu, whose own resolver holds 127.0.0.53:53 (`setup.sh` says so) | `0.0.0.0` |
 | `LOCAL_DOMAIN` | Local web names: `pihole.<domain>`, `ipfs.<domain>`, ... | `home.arpa` |
 | `CA_NAME` | Name on the local root certificate | `altdns` |
 | `TZ` | Time zone | detected |

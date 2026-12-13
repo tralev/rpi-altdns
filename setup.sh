@@ -23,6 +23,12 @@ warn() { printf '  \033[33mwarn\033[0m  %s\n' "$*"; }
 bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$*"; FAIL=1; }
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }  # $1 >= $2
+getkv() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n1 | sed -e "s/^'\(.*\)'\$/\1/" -e 's/^"\(.*\)"$/\1/' || true; }
+# the address that would be used as LAN_IP if .env has none
+dev=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+det_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+# where the published ports will listen (command line > .env > every address)
+BIND=${BIND_IP:-$(getkv BIND_IP)}; BIND=${BIND:-0.0.0.0}
 
 [ "$(id -u)" != 0 ] || { echo "run setup.sh as your normal user, not root (sudo only for phase1-system.sh and systemd/install.sh)" >&2; exit 1; }
 
@@ -71,13 +77,27 @@ if [ "$DOCKER" = 1 ]; then
   if [ -n "$(docker ps -q --filter name='^pihole$')" ]; then
     ok "ports: altdns already running, port check skipped"
   else
-    busy=""
-    for p in 53 80 443 1080 4242 8118 8180 8181 8182 8183; do
-      [ -n "$(ss -Hltn "sport = :$p" 2>/dev/null)" ] && busy="$busy $p/tcp"
+    # A listener collides when either side listens on every address, or both
+    # use the same one: 127.0.0.53:53 is fine next to BIND_IP=<LAN_IP>.
+    busy="" wild=0
+    for spec in 53/tcp 53/udp 80/tcp 443/tcp 1080/tcp 4242/tcp 8118/tcp 8180/tcp 8181/tcp 8182/tcp 8183/tcp; do
+      p=${spec%/*}; fl=-Hltn; [ "${spec#*/}" = udp ] && fl=-Hlun
+      for a in $(ss "$fl" "sport = :$p" 2>/dev/null | awk '{print $4}'); do
+        h=${a%:*}; h=${h%%\%*}            # drop ":port", then "%interface"
+        case "$h" in 0.0.0.0|'*'|'[::]') any=1 ;; *) any=0 ;; esac
+        if [ "$BIND" = 0.0.0.0 ] || [ "$any" = 1 ] || [ "$h" = "$BIND" ]; then
+          busy="$busy $spec($h)"; [ "$any" = 1 ] && wild=1; break
+        fi
+      done
     done
-    [ -n "$(ss -Hlun "sport = :53" 2>/dev/null)" ] && busy="$busy 53/udp"
-    [ -z "$busy" ] && ok "ports 53 80 443 1080 4242 8118 8180-8183 are free" \
-      || bad "ports in use:$busy (systemd-resolved's stub on 53? set DNSStubListener=no in /etc/systemd/resolved.conf)"
+    if [ -z "$busy" ]; then ok "ports 53 80 443 1080 4242 8118 8180-8183 are free on $BIND"
+    elif [ "$BIND" = 0.0.0.0 ] && [ "$wild" = 0 ]; then
+      bad "ports in use on other local addresses:$busy"
+      echo "        Let altdns listen on this machine's LAN address only: set BIND_IP=${det_ip:-<LAN_IP>} in .env,"
+      echo "        or run: BIND_IP=${det_ip:-<LAN_IP>} bash setup.sh"
+    else
+      bad "ports in use:$busy (on Ubuntu, systemd-resolved holds 127.0.0.53:53: set BIND_IP, see env.example)"
+    fi
   fi
 
   for net in altdns:53 altdns-ui:54; do
@@ -94,7 +114,6 @@ fi
 
 # -------------------------------------------------------------------- .env
 step "Settings (.env)"
-getkv() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n1 | sed -e "s/^'\(.*\)'\$/\1/" -e 's/^"\(.*\)"$/\1/' || true; }
 setkv() {  # replace KEY=... (or append it), value taken literally
   ( umask 077
     K="$1" V="$2" awk 'BEGIN{k=ENVIRON["K"]; v=ENVIRON["V"]; done=0}
@@ -110,12 +129,10 @@ while IFS= read -r line; do
   case "$line" in [A-Z]*=*) k=${line%%=*}; grep -q "^$k=" .env || { echo "$line" >> .env; ok "added new setting $k"; } ;; esac
 done < env.example
 # values given on the command line win
-for k in LAN_IP LAN_CIDR LOCAL_DOMAIN CA_NAME TZ IPFS_CACHE_GB IPFS_MEM; do
+for k in LAN_IP LAN_CIDR BIND_IP LOCAL_DOMAIN CA_NAME TZ IPFS_CACHE_GB IPFS_MEM; do
   [ -n "${!k:-}" ] && setkv "$k" "${!k}"
 done
 
-dev=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p')
-det_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 if [ -z "$(getkv LAN_IP)" ]; then
   [ -n "$det_ip" ] || { bad "could not detect LAN_IP: set it in .env"; exit 1; }
   setkv LAN_IP "$det_ip"; ok "LAN_IP detected: $det_ip (interface $dev)"
@@ -132,6 +149,10 @@ if [ -z "$(getkv LAN_CIDR)" ]; then
   [ -n "$cidr" ] || { bad "could not detect LAN_CIDR: set it in .env (e.g. 192.168.1.0/24)"; exit 1; }
   setkv LAN_CIDR "$cidr"; ok "LAN_CIDR detected: $cidr"
 fi
+BIND=$(getkv BIND_IP)
+if [ -z "$BIND" ] || [ "$BIND" = 0.0.0.0 ]; then :
+elif [ "$BIND" = "$LAN_IP" ]; then ok "ports listen on LAN_IP $LAN_IP only (BIND_IP)"
+else bad "BIND_IP $BIND must be 0.0.0.0 or LAN_IP ($LAN_IP)"; exit 1; fi
 if [ -z "$(getkv TZ)" ] || [ "$(getkv TZ)" = Etc/UTC ]; then
   tz=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true)
   [ -n "$tz" ] && [ "$tz" != "$(getkv TZ)" ] && { setkv TZ "$tz"; ok "TZ detected: $tz"; }
@@ -143,7 +164,7 @@ fi
 LOCAL_DOMAIN=$(getkv LOCAL_DOMAIN)
 echo "$LOCAL_DOMAIN" | grep -Eq '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$' \
   || { bad "LOCAL_DOMAIN '$LOCAL_DOMAIN' is not a valid lower-case domain (e.g. home.arpa)"; exit 1; }
-for k in LAN_IP LAN_CIDR LOCAL_DOMAIN CA_NAME TZ IPFS_CACHE_GB IPFS_MEM; do printf '        %-13s %s\n' "$k" "$(getkv $k)"; done
+for k in LAN_IP LAN_CIDR BIND_IP LOCAL_DOMAIN CA_NAME TZ IPFS_CACHE_GB IPFS_MEM; do printf '        %-13s %s\n' "$k" "$(getkv $k)"; done
 
 step "Generated files"
 sed "s/@LAN_IP@/$LAN_IP/g" caddy/pac/proxy.pac.in > caddy/pac/proxy.pac

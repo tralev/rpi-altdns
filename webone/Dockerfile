@@ -1,5 +1,11 @@
 # WebOne: HTTP/1.x proxy for old browsers (official .deb, sha256-pinned).
-FROM debian:trixie-slim
+# The arm64 .deb carries its own .NET runtime; the amd64 one needs
+# dotnet-runtime-10.0, which Debian does not package but Ubuntu 26.04 does
+# (in its own archive). So the base image depends on the architecture.
+FROM debian:trixie-slim AS base-arm64
+FROM ubuntu:26.04 AS base-amd64
+# (BuildKit sets TARGETARCH for FROM lines on its own)
+FROM base-${TARGETARCH}
 ARG TARGETARCH
 ARG WO_VER=0.19.1
 # address of this machine, shown in pages WebOne makes itself (from .env)
