@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# "check && ok ... || bad ..." is used on purpose: ok() only prints
+# shellcheck disable=SC2015
+#
 # altdns setup: checks this machine, writes .env, builds the images, creates
 # the local root CA and the web login. Run it as the (non-root) user who owns
 # this folder, after "sudo bash phase1-system.sh". Safe to re-run any time.
@@ -11,8 +14,6 @@
 #   LAN_IP=192.168.1.20 LOCAL_DOMAIN=home.arpa bash setup.sh
 # Otherwise empty values in .env are detected; existing values are kept.
 set -eu
-# "check && ok ... || bad ..." is used on purpose: ok() only prints
-# shellcheck disable=SC2015
 cd "$(dirname "$(readlink -f "$0")")"
 MODE=${1:-all}
 case "$MODE" in all|--check|--config) ;; *) echo "usage: bash setup.sh [--check|--config]" >&2; exit 2;; esac
