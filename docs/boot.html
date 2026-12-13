@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>altdns: start order and memory caps</title>
+<!-- Source of docs/altdns-boot.png. Values come from systemd/deps.conf
+     (start order) and compose.yaml (mem_limit); update both places together. -->
+<style>
+:root{--ink:#121212;--mut:#555b60;--line:#c9d3d8;--t1:#2e6f8e;--t2:#127a6a;--t3:#a8670a;--bg:#fff}
+html,body{margin:0;background:var(--bg)}
+svg{display:block}
+text{font-family:"Segoe UI",Inter,system-ui,sans-serif;fill:var(--ink)}
+.title{font-size:26px;font-weight:600}
+.lead{font-size:13.5px;fill:var(--mut)}
+.tier{font-size:15px;font-weight:600}
+.nm{font-size:13px;font-weight:600}
+.dep{font-size:12px;fill:var(--mut)}
+.val{font-size:12px;fill:var(--mut)}
+.grid{stroke:var(--line);stroke-width:1}
+.ax{font-size:11.5px;fill:var(--mut)}
+</style>
+</head>
+<body>
+<svg id="g" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+const T=[
+ ['Tier 1 · home DNS first: normal internet works as soon as possible','t1',[
+  ['unbound','',128],['pihole','unbound',384]]],
+ ['Tier 2 · backends: namespaces, overlay networks, P2P nodes','t2',[
+  ['freedom-names','unbound',1536],['hnsd','',256],['helios','',256],['ipfs','',5120],
+  ['web3-bridge','helios, ipfs',128],['alfis','unbound',256],['gnunet','unbound',384],
+  ['meshchat','',256],['lxmd','meshchat (shares its network)',128],['hyphanet','',2816],
+  ['yggdrasil','pihole',128],['meshnamed','yggdrasil (pod)',64],['session-router','yggdrasil (pod)',192],
+  ['mycelium','yggdrasil (pod)',128]]],
+ ['Tier 3 · what you use: web pages, overlay proxy, retro proxies','t3',[
+  ['caddy','pihole, web3-bridge, ipfs and every page it serves',128],
+  ['overlay-proxy','yggdrasil (pod), session-router, meshnamed',128],
+  ['webone','pihole',384],['wrp','pihole',1024],['browservice','pihole',1280],
+  ['frogfind','pihole',128],['waybackproxy','',128]]]
+];
+const W=1120,TOP=150,RH=28,TH=40,NX=16,DX=150,BX=560,BW=440,MAX=5120;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=m=>m>=1024?(m/1024).toFixed(m%1024?2:0).replace(/\.?0+$/,'')+' GB':m+' MB';
+let yy=TOP,out='',n=0,sum=0;
+for(const [t,c,rows] of T){
+  out+=`<text class='tier' x='${NX}' y='${yy+24}' style='fill:var(--${c})'>${esc(t)}</text>`; yy+=TH;
+  for(const [nm,dep,mb] of rows){
+    n++; sum+=mb;
+    const w=Math.max(2,mb/MAX*BW);
+    out+=`<line class='grid' x1='${NX}' x2='${BX+BW+100}' y1='${yy+RH}' y2='${yy+RH}'/>`
+      +`<text class='nm' x='${NX}' y='${yy+18}'>${esc(nm)}</text>`
+      +`<text class='dep' x='${DX}' y='${yy+18}'>${dep?'after '+esc(dep):'starts at once'}</text>`
+      +`<rect x='${BX}' y='${yy+7}' width='${w}' height='14' fill='var(--${c})'/>`
+      +`<text class='val' x='${BX+w+8}' y='${yy+18}'>${fmt(mb)}</text>`;
+    yy+=RH;
+  }
+}
+const axis=[0,1024,2048,3072,4096,5120].map(m=>`<line class='grid' x1='${BX+m/MAX*BW}' x2='${BX+m/MAX*BW}' y1='${TOP-14}' y2='${yy}' style='stroke-dasharray:2 3'/><text class='ax' x='${BX+m/MAX*BW}' y='${TOP-20}' text-anchor='middle'>${m?m/1024+' GB':'0'}</text>`).join('');
+const head=`<text class='title' x='${NX}' y='38'>altdns: start order and memory caps</text>
+<text class='lead' x='${NX}' y='62'>systemd starts each of the ${n} containers once the containers it needs are running (and healthy, where they have a health check): systemd/deps.conf.</text>
+<text class='lead' x='${NX}' y='80'>Bars: the container's hard memory cap from compose.yaml; RAM caches (IPFS, Freedom Names, Hyphanet) count inside it.</text>
+<text class='ax' x='${BX}' y='${TOP-38}' style='font-weight:600'>memory cap</text>`;
+const foot=`<text class='lead' x='${NX}' y='${yy+32}'>Caps add up to ${(sum/1024).toFixed(1)} GB: the worst case, if every container hit its cap at once. In practice about 3-4 GB are in use. On an 8 GB machine,</text>
+<text class='lead' x='${NX}' y='${yy+50}'>set IPFS_CACHE_GB=1 and IPFS_MEM=2g. Measured on a Raspberry Pi 5 (Dec 2026, 21 of these containers): DNS answers 54 s after power-on, all ready at 69 s.</text>`;
+const H=yy+70, g=document.getElementById('g');
+g.setAttribute('viewBox',`0 0 ${W} ${H}`);g.setAttribute('width',W);g.setAttribute('height',H);
+g.innerHTML=head+axis+out+foot;
+document.title=`altdns boot (${W}x${H})`;
+</script>
+</body>
+</html>

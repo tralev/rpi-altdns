@@ -1,0 +1,24 @@
+// Template: setup.sh writes proxy.pac from this file (@LAN_IP@ from .env).
+// altdns overlay PAC: only overlay-network names go through the proxy.
+// Everything else (normal sites, .eth, .geek, .fn, Handshake ...) is DIRECT:
+// those already work through Pi-hole DNS.
+function FindProxyForURL(url, host) {
+  host = host.toLowerCase();
+  var PROXY = "PROXY @LAN_IP@:8118; SOCKS5 @LAN_IP@:1080";
+
+  // Overlay addresses typed as IPv6 literals:
+  // Yggdrasil 200::/7 = 200: ... 3ff:, Mycelium 400::/7 = 400: ... 5ff:
+  if (/^\[?[2-5][0-9a-f]{2}:/.test(host)) return PROXY;
+
+  var tlds = [
+    "meshname", "meship",                                 // meshname
+    "ygg", "anon", "btn", "conf", "index", "merch",       // ALFIS
+    "mirror", "mob", "screen", "srv",
+    "loki", "sesh", "snode",                              // Session Router
+    "gns.alt"                                             // GNUnet
+  ];
+  for (var i = 0; i < tlds.length; i++) {
+    if (host === tlds[i] || dnsDomainIs(host, "." + tlds[i])) return PROXY;
+  }
+  return "DIRECT";
+}

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>altdns: traffic flows</title>
+<!-- Source of docs/altdns-diagram.png. Open it in a browser to view it, or
+     render it with a headless browser (see docs/README.md). -->
+<style>
+:root{--ink:#121212;--mut:#555b60;--panel:#e3ecf0;--line:#c9d3d8;--dns:#2e6f8e;--web:#d0190f;--ovl:#127a6a;--ret:#a8670a;--ui:#6b46c1;--bg:#fff}
+html,body{margin:0;background:var(--bg)}
+svg{display:block}
+text{font-family:"Segoe UI",Inter,system-ui,sans-serif;fill:var(--ink)}
+.title{font-size:26px;font-weight:600}
+.lead{font-size:13.5px;fill:var(--mut)}
+.sub{fill:var(--mut);font-size:11px}
+.nm{font-size:12.5px;font-weight:600}
+.frame{fill:none;stroke:var(--line);stroke-width:1.5}
+.flab{font-size:12px;font-weight:600;fill:var(--mut)}
+.n rect{fill:var(--bg);stroke:var(--ink);stroke-width:1}
+.n.c rect{fill:var(--panel);stroke:var(--line)}
+.n.p rect{fill:var(--ink);stroke:var(--ink)}
+.n.p text{fill:var(--bg)}
+.n.x rect{stroke-dasharray:4 3;stroke:var(--mut)}
+.e{fill:none;stroke-width:1.6}
+.e.dns{stroke:var(--dns)}.e.web{stroke:var(--web)}.e.overlay{stroke:var(--ovl)}.e.retro{stroke:var(--ret)}.e.ui{stroke:var(--ui);stroke-dasharray:6 3}
+.leg{font-size:13px}
+</style>
+</head>
+<body>
+<svg id="dia" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TOP=96,R=48,BH=38,y=r=>TOP+62+r*R;
+const X={lan:[16,136],port:[176,104],c1:[316,150],c2:[500,170],c3:[704,166],out:[906,200]};
+const N=[
+['phones','lan',0,0,'l','Phones, TV','DNS only'],
+['laptop','lan',1,8,'l','Laptop / PC',['DNS, web pages,','overlay proxy']],
+['sideband','lan',10,11,'l','Phone with Sideband',['LXMF messages','over Reticulum']],
+['retropc','lan',18,21,'l','Retro PC or VM','old browser'],
+['p53','port',0,2,'p',':53','DNS'],
+['p443','port',7,8,'p',':80 / :443','web pages'],
+['p4242','port',10,11,'p',':4242','Reticulum'],
+['pprox','port',17,17,'p',':1080 · :8118','SOCKS5 · HTTP'],
+['pretro','port',18,21,'p',':8180–8183','retro proxies'],
+['pihole','c1',0,5,'c','pihole · .2',['blocks ads, then','sends each ending','to its container']],
+['caddy','c1',7,8,'c','caddy · .4',['local HTTPS, web login,','PAC file, root cert']],
+['unbound','c2',0,0,'c','unbound · .3','everything else · OpenNIC'],
+['fn','c2',1,1,'c','freedom-names · .10','.fn'],
+['hnsd','c2',2,2,'c','hnsd · .11','Handshake endings'],
+['alfis','c2',3,3,'c','alfis · .22','.ygg .anon … 10 endings'],
+['gnunet','c2',4,4,'c','gnunet · .24','.gns.alt'],
+['web3','c2',5,7,'c','web3-bridge · .12',['DNS: .eth .sol and','134 Unstoppable endings','HTTP: serves their sites']],
+['helios','c3',5,5,'c','helios · .13','proves each .eth answer'],
+['ipfs','c3',7,8,'c','ipfs (kubo) · .14',['RAM cache','fetch only']],
+['meshchat','c2',9,10,'c','meshchat · .25',['Reticulum transport node','web UI on altdns-ui']],
+['lxmd','c3',10,10,'c','lxmd','message store · same network'],
+['hyph','c2',11,11,'c','hyphanet · .26','web UI on altdns-ui'],
+['frog','c2',12,12,'c','frogfind · .44','text-only search'],
+['mesh','c2',13,13,'c','meshnamed','.meship .meshname'],
+['sr','c2',14,14,'c','session-router','.loki .sesh .snode'],
+['ygg','c2',15,15,'c','yggdrasil · .20','tunnel 200::/7 · firewall'],
+['myc','c2',16,16,'c','mycelium','tunnel 400::/7'],
+['oproxy','c2',17,17,'c','overlay-proxy','privoxy · microsocks'],
+['webone','c1',18,18,'c','webone · .40','HTTPS sites as HTTP'],
+['wrp','c1',19,19,'c','wrp · .41','pages as images'],
+['bsvc','c1',20,20,'c','browservice · .42','remote Chromium'],
+['wayback','c1',21,21,'c','waybackproxy · .43','the web of 2001'],
+['q9','out',0,0,'x','Quad9 · OpenNIC','DNS over TLS · OpenNIC resolvers'],
+['fnnet','out',1,1,'x','Freedom Names DHT','+ BCH Electrum'],
+['hns','out',2,2,'x','Handshake peers','headers only, in RAM'],
+['alfisnet','out',3,3,'x','ALFIS peers',''],
+['gnunetnet','out',4,4,'x','GNUnet peers',''],
+['eth','out',5,5,'x','Ethereum RPC + beacon','untrusted, proofs checked'],
+['pol','out',6,6,'x','Base · Polygon · Solana RPC','Base proven · others: majority'],
+['ipfsnet','out',7,7,'x','IPFS network','content checked by hash'],
+['rnsnet','out',9,9,'x','Reticulum peers','public entry points'],
+['hyphnet','out',11,11,'x','Hyphanet opennet',''],
+['search','out',12,12,'x','Search engine, websites',''],
+['session','out',14,14,'x','Session network',''],
+['yggnet','out',15,15,'x','Yggdrasil peers','public peers'],
+['mycnet','out',16,16,'x','Mycelium peers','public nodes, TCP'],
+['webx','out',18,20,'x','Public websites','fetched by Chromium or WebOne'],
+['archive','out',21,21,'x','archive.org','Wayback Machine']
+].map(([id,c,r0,r1,t,nm,sub])=>({id,c,t,nm,sub:[].concat(sub).filter(Boolean),x:X[c][0],w:X[c][1],top:y(r0),bot:y(r1)+BH}));
+const byId=Object.fromEntries(N.map(n=>[n.id,n]));
+const E=[
+['phones','p53','dns'],['laptop','p53','dns'],['p53','pihole','dns'],
+['pihole','unbound','dns'],['pihole','fn','dns'],['pihole','hnsd','dns'],['pihole','alfis','dns'],['pihole','gnunet','dns'],['pihole','web3','dns',{r:5}],
+['pihole','mesh','dns',{gx:488}],['pihole','sr','dns',{gx:488}],['web3','helios','dns',{r:5}],['mesh','ygg','dns',{gx:694}],
+['unbound','q9','dns'],['fn','fnnet','dns'],['hnsd','hns','dns'],['alfis','alfisnet','dns'],['gnunet','gnunetnet','dns'],['helios','eth','dns'],['web3','pol','dns',{r:6}],
+['laptop','p443','web',{r:7}],['p443','caddy','web',{r:7}],['caddy','web3','web',{r:7}],['web3','ipfs','web',{r:7}],['caddy','ipfs','web',{r:8}],
+['caddy','meshchat','ui',{gx:474,dy:-12}],['caddy','hyph','ui',{gx:474}],['caddy','frog','web',{gx:482}],['caddy','wrp','web',{gx:482,dy:-10}],['caddy','bsvc','web',{gx:482,dy:-10}],
+['ipfs','ipfsnet','web',{r:7}],['hyph','hyphnet','web'],['frog','search','web'],
+['sideband','p4242','overlay',{r:10}],['p4242','meshchat','overlay',{r:10}],['meshchat','rnsnet','overlay',{r:9}],
+['laptop','pprox','overlay'],['pprox','oproxy','overlay'],['oproxy','ygg','overlay',{gx:684}],['oproxy','sr','overlay',{gx:684}],['oproxy','myc','overlay',{gx:684}],
+['ygg','yggnet','overlay'],['sr','session','overlay'],['myc','mycnet','overlay'],
+['retropc','pretro','retro'],['pretro','webone','retro'],['pretro','wrp','retro'],['pretro','bsvc','retro'],['pretro','wayback','retro'],
+['webone','webx','retro'],['wrp','webx','retro'],['bsvc','webx','retro'],['wayback','archive','retro']
+];
+const cy=r=>y(r)+BH/2;
+const route=(a,b,o={})=>{
+ const sx=a.x+a.w,lo=Math.max(a.top,b.top),hi=Math.min(a.bot,b.bot);
+ if(b.x>sx&&(o.r!=null||hi>lo)){const yy=o.r!=null?cy(o.r):(lo+hi)/2;return `M${sx},${yy} H${b.x-6}`}
+ const ty=(b.top+b.bot)/2+(o.dy||0),sy=Math.min(Math.max(ty,a.top+10),a.bot-10),gx=o.gx??sx+14,ex=b.x>gx?b.x-6:b.x+b.w+6;
+ return `M${sx},${sy} H${gx} V${ty} H${ex}`;
+};
+const col={dns:'dns',web:'web',overlay:'ovl',retro:'ret',ui:'ui'};
+const mk=Object.entries(col).map(([f,v])=>`<marker id='m-${f}' viewBox='0 0 10 10' refX='1' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='var(--${v})'/></marker>`).join('');
+const DH=y(22)+14, W=1120, H=DH+90;
+const head=`<text class='title' x='16' y='38'>altdns: traffic flows</text>
+<text class='lead' x='16' y='62'>One small Linux machine (LAN_IP) answers DNS for the home and serves pages, an overlay proxy and retro proxies. Ports listen on IPv4 only;</text>
+<text class='lead' x='16' y='80'>nothing is forwarded from the internet. The overlay pod, WebOne, WRP, Browservice and FrogFind also look names up through Pi-hole (not drawn).</text>`;
+const frames=`<text class='flab' x='16' y='${TOP+20}'>Your home network</text>
+<rect class='frame' x='160' y='${TOP}' width='732' height='${DH-TOP-6}'/><text class='flab' x='176' y='${TOP+20}'>This machine · LAN_IP</text>
+<rect class='frame' x='300' y='${TOP+30}' width='582' height='${DH-TOP-42}' style='stroke-dasharray:6 4'/><text class='flab' x='316' y='${TOP+50}'>Docker network altdns · 172.30.53.0/24</text>
+<rect class='frame' x='492' y='${y(13)-6}' width='186' height='${5*R+2}' style='stroke:var(--ovl)'/><text class='flab' x='500' y='${y(18)+10}' style='fill:var(--ovl)'>overlay pod: one network, one firewall</text>
+<text class='flab' x='906' y='${TOP+20}'>Outside networks</text>`;
+const edges=E.map(([a,b,f,o])=>`<path class='e ${f}' d='${route(byId[a],byId[b],o)}' marker-end='url(#m-${f})'/>`).join('');
+const nodes=N.map(n=>`<g class='n ${n.t}'><rect x='${n.x}' y='${n.top}' width='${n.w}' height='${n.bot-n.top}' rx='3'/><text class='nm' x='${n.x+10}' y='${n.top+(n.sub.length?15:24)}'>${esc(n.nm)}</text>${n.sub.map((s,i)=>`<text class='sub' x='${n.x+10}' y='${n.top+30+i*14}'>${esc(s)}</text>`).join('')}</g>`).join('');
+const L=[['dns','DNS'],['web','Web pages (Caddy)'],['ui','Web UI with login, internal network altdns-ui'],['overlay','Overlay proxy, Reticulum'],['retro','Retro proxies']];
+// two legend rows, three items each
+const slot=i=>({lx:16+(i%3)*370,ly:DH+26+Math.floor(i/3)*30});
+const legend=L.map(([f,t],i)=>{const {lx,ly}=slot(i);return `<path class='e ${f}' d='M${lx},${ly} H${lx+40}' marker-end='url(#m-${f})'/><text class='leg' x='${lx+52}' y='${ly+5}'>${t}</text>`}).join('')
+ +(({lx,ly})=>`<rect x='${lx}' y='${ly-10}' width='40' height='20' fill='none' stroke='var(--mut)' stroke-dasharray='4 3'/><text class='leg' x='${lx+52}' y='${ly+5}'>Outside network</text>`)(slot(5));
+const svg=document.getElementById('dia');
+svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('width',W);svg.setAttribute('height',H);
+svg.innerHTML=`<defs>${mk}</defs>${head}${frames}<g>${edges}</g><g>${nodes}</g>${legend}`;
+document.title=`altdns: traffic flows (${W}x${H})`;
+</script>
+</body>
+</html>

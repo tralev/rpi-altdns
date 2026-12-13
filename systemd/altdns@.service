@@ -1,0 +1,37 @@
+# One altdns container, run by systemd so containers start in dependency order.
+# %i = compose service name = container name. Dependencies: drop-ins made by
+# install.sh from deps.conf. Docker's own restart policy is "no"; systemd restarts.
+# Template: install.sh fills in the user, group, home and folder below from
+# the owner and location of the altdns folder.
+[Unit]
+Description=altdns container %i
+# Wants, not Requires: when Docker restarts (e.g. an upgrade; containers keep
+# running thanks to live-restore) this unit just re-attaches instead of stopping.
+Wants=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+PartOf=altdns.target
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+Environment=HOME=@HOME@
+WorkingDirectory=@DIR@
+# create (or re-create, if compose.yaml changed) the container, then start it
+ExecStartPre=/usr/bin/docker compose up --no-start --no-deps --no-build %i
+ExecStartPre=/usr/bin/docker start %i
+# the service lives as long as the container runs
+ExecStart=/usr/bin/docker wait %i
+# "started" only once the container runs (and is healthy, if it has a
+# healthcheck). Not ready within READY_TIMEOUT seconds -> restarted, and the
+# services waiting for it start anyway. Tier 1 (unbound, pihole): 120 s.
+Environment=READY_TIMEOUT=1200
+ExecStartPost=@DIR@/systemd/wait-ready.sh %i $READY_TIMEOUT
+ExecStop=/usr/bin/docker stop -t 30 %i
+TimeoutStartSec=25min
+TimeoutStopSec=45s
+Restart=always
+RestartSec=5s

@@ -1,0 +1,95 @@
+# altdns Caddy: local pages under *.LOCAL_DOMAIN (from .env).
+# Certificates come from the local CA (root made by ca-init); nothing here
+# talks to Let's Encrypt or any DNS provider. {$VAR} = value from .env.
+{
+	skip_install_trust
+	pki {
+		ca local {
+			name "{$CA_NAME} local CA"
+			root {
+				cert /ca/root.crt
+				key /ca/root.key
+			}
+		}
+	}
+}
+
+(local_tls) {
+	tls {
+		issuer internal {
+			ca local
+		}
+	}
+}
+
+pihole.{$LOCAL_DOMAIN} {
+	import local_tls
+	redir / /admin/ 302
+	reverse_proxy 172.30.53.2:80
+}
+
+# Root certificate download - plain HTTP on purpose (before it is trusted).
+http://ca.{$LOCAL_DOMAIN} {
+	root * /ca/public
+	file_server
+}
+
+# IPFS path gateway: https://ipfs.LOCAL_DOMAIN/ipfs/<cid>/
+ipfs.{$LOCAL_DOMAIN} {
+	import local_tls
+	reverse_proxy 172.30.53.14:8080
+}
+
+# Web UIs that have no login of their own (and can change their node's
+# config), so Caddy asks for a password. User/hash come from .env
+# (UI_USER / UI_HASH); the plain password is in ui-password.txt.
+# Both listen only on the internal network altdns-ui (172.30.54.0/24),
+# which no other container is on.
+(ui_login) {
+	basicauth {
+		{$UI_USER} {$UI_HASH}
+	}
+}
+
+# Reticulum MeshChat
+meshchat.{$LOCAL_DOMAIN} {
+	import local_tls
+	import ui_login
+	reverse_proxy 172.30.54.25:8000
+}
+
+# Hyphanet FProxy
+hyphanet.{$LOCAL_DOMAIN} {
+	import local_tls
+	import ui_login
+	reverse_proxy 172.30.54.26:8888
+}
+
+# Retro pages - plain HTTP on purpose: old browsers cannot do modern TLS.
+http://frogfind.{$LOCAL_DOMAIN} {
+	reverse_proxy 172.30.53.44:8080
+}
+
+http://wrp.{$LOCAL_DOMAIN} {
+	reverse_proxy 172.30.53.41:8181
+}
+
+http://browservice.{$LOCAL_DOMAIN} {
+	reverse_proxy 172.30.53.42:8182
+}
+
+# Proxy auto-config for browsers: http://pac.LOCAL_DOMAIN/proxy.pac
+# (plain HTTP so Windows can fetch it before trusting anything).
+# proxy.pac is written by setup.sh from proxy.pac.in.
+http://pac.{$LOCAL_DOMAIN}, http://{$LAN_IP} {
+	root * /srv/pac
+	header /proxy.pac Content-Type application/x-ns-proxy-autoconfig
+	file_server
+}
+
+# Any other name sent here over plain HTTP (vitalik.eth, x.crypto,
+# y.sol ...) goes to web3-bridge, which serves it from IPFS or redirects.
+# Plain HTTP only: the local CA may only sign names under LOCAL_DOMAIN.
+http:// {
+	reverse_proxy 172.30.53.12:8080
+}

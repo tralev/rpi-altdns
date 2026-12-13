@@ -1,0 +1,588 @@
+# altdns - Pi-hole front door + alternative namespaces, all in containers.
+# Install: see README.md (setup.sh, then sudo sh systemd/install.sh).
+# Machine-specific values (LAN_IP, LOCAL_DOMAIN, ...) come from .env,
+# made by setup.sh from env.example.
+#
+# The Docker networks are fixed at 172.30.53.0/24 and 172.30.54.0/24
+# (setup.sh checks they are free); container addresses below and in a few
+# config files depend on them.
+#
+# Published ports listen on IPv4 only ("0.0.0.0:"): if this machine has a
+# public IPv6 address, nothing here becomes reachable through it.
+#
+# Start order and restarts are done by systemd (systemd/: one altdns@<service>
+# unit per container, order in systemd/deps.conf), so every service has
+# restart: "no" - otherwise Docker starts them all at once at boot.
+name: altdns
+
+networks:
+  altdns:
+    name: altdns
+    ipam:
+      config:
+        - subnet: 172.30.53.0/24
+          gateway: 172.30.53.1
+  # Web interfaces without a login of their own (MeshChat, Hyphanet) listen
+  # only here, and only Caddy (which asks for the password) is on it - so the
+  # retro browsers and other containers cannot reach them directly.
+  altdns-ui:
+    name: altdns-ui
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.54.0/24
+
+volumes:
+  ca:          # local root CA (key readable by root only)
+  caddy-data:  # Caddy's intermediate + page certificates
+  fn-home:     # Freedom Names node identity (back it up if you publish names)
+  helios-data: # Helios: last trusted beacon checkpoint (32 bytes)
+  ygg-data:    # Yggdrasil node key (your Yggdrasil address comes from it)
+  alfis-data:  # ALFIS blockchain.db
+  meshchat-data: # MeshChat identity (your LXMF address) + messages
+  lxmd-data:     # message store identity + messages waiting for your devices (max 64 MB)
+  mycelium-data: # Mycelium node key (your 400::/7 address comes from it)
+  hyphanet-data: # Hyphanet node identity + freenet.ini (store is in RAM)
+  webone-data:   # WebOne's own CA for old browsers (kept so it stays the same)
+
+services:
+  # Normal (ICANN) DNS: forwards to Quad9 over DNS-over-TLS.
+  # OpenNIC endings go to European OpenNIC resolvers (unbound/make-opennic.sh).
+  unbound:
+    build: ./unbound
+    image: altdns/unbound:local
+    container_name: unbound
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.3
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "dig", "+short", "+time=3", "+tries=1", "@127.0.0.1", "quad9.net"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      # at start: check every 2s (for up to 2 min), so systemd sees "ready" fast
+      start_period: 2m
+      start_interval: 2s
+
+  # Front door on :53 - ad blocking + per-ending routing.
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    restart: "no"
+    depends_on:
+      unbound:
+        condition: service_healthy
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.2
+    ports:
+      - "0.0.0.0:53:53/tcp"
+      - "0.0.0.0:53:53/udp"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      FTLCONF_dns_upstreams: "172.30.53.3#53"
+      FTLCONF_dns_listeningMode: "all"
+      FTLCONF_dns_dnssec: "false"
+      FTLCONF_webserver_port: "80"
+      # *.LOCAL_DOMAIN -> this machine (Caddy), answered locally, never forwarded
+      # .fn -> freedom-names; listed Handshake endings (HNS_TLDS in .env) -> hnsd.
+      # .eth .sol + Unstoppable endings (UNS_*_TLDS in .env) -> web3-bridge.
+      # Everything else (incl. OpenNIC endings) -> unbound.
+      FTLCONF_misc_dnsmasq_lines: "local=/${LOCAL_DOMAIN:?set LOCAL_DOMAIN in .env (run setup.sh)}/;address=/${LOCAL_DOMAIN}/${LAN_IP:?set LAN_IP in .env (run setup.sh)};server=/fn/172.30.53.10#8053;server=/${HNS_TLDS}/172.30.53.11#53;server=/eth/sol/172.30.53.12#53;server=/${UNS_POL_TLDS}/172.30.53.12#53;server=/${UNS_BASE_TLDS}/172.30.53.12#53;server=/meshname/meship/172.30.53.20#5353;server=/${ALFIS_TLDS}/172.30.53.22#53;server=/loki/sesh/snode/172.30.53.20#53;server=/gns.alt/172.30.53.24#5353"
+      # spare the SD card: write the query log to disk every 15 min, keep 7 days
+      FTLCONF_database_DBinterval: "900"
+      FTLCONF_database_maxDBdays: "7"
+      # the Pi keeps its own clock; no NTP inside Pi-hole, no priority change
+      FTLCONF_ntp_ipv4_active: "false"
+      FTLCONF_ntp_ipv6_active: "false"
+      FTLCONF_ntp_sync_active: "false"
+      FTLCONF_misc_nice: "-999"
+    volumes:
+      - ./pihole/etc-pihole:/etc/pihole
+    tmpfs:
+      - /var/log/pihole:size=64m
+    mem_limit: 384m
+    # the image's own check, only checked every 2s while starting
+    healthcheck:
+      interval: 30s
+      start_period: 2m
+      start_interval: 2s
+
+  # .fn names. Identity key on SD (volume fn-home, tiny); content in RAM.
+  freedom-names:
+    build: ./freedom-names
+    image: altdns/freedom-names:local
+    container_name: freedom-names
+    restart: "no"
+    depends_on:
+      unbound:
+        condition: service_healthy
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.10
+    volumes:
+      - fn-home:/home/freedom/.freedom
+    tmpfs:
+      - /cache:size=1g,uid=10010,gid=10010,mode=0700
+    # RAM caches count against the cap, so cap = 512m program + 1g cache
+    mem_limit: 1536m
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8420/health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+      start_interval: 2s
+
+  # Handshake: only the endings listed in HNS_TLDS reach it. Headers in RAM.
+  hnsd:
+    build: ./hnsd
+    image: altdns/hnsd:local
+    container_name: hnsd
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.11
+    mem_limit: 256m
+    security_opt: ["no-new-privileges:true"]
+
+  # Ethereum light client for verified .eth (and L1 Unstoppable) lookups.
+  helios:
+    build: ./helios
+    image: altdns/helios:local
+    container_name: helios
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.13
+    environment:
+      # Untrusted data source; Helios proves every answer. BlockRazor served
+      # proofs for recent blocks 8/8 on 2026-12-12 (PublicNode only 5/8).
+      EXECUTION_RPC: "https://eth.blockrazor.xyz"
+      CONSENSUS_RPC: "https://ethereum-beacon-api.publicnode.com"
+      # Used only on the first start (empty helios-data volume): a recent
+      # finalized beacon block root, fetched by setup.sh into .env.
+      HELIOS_CHECKPOINT: ${HELIOS_CHECKPOINT:-}
+    volumes:
+      - helios-data:/data
+    mem_limit: 256m
+    security_opt: ["no-new-privileges:true"]
+
+  # DNS + HTTP for .eth (via Helios), Unstoppable endings and .sol.
+  web3-bridge:
+    build: ./web3-bridge
+    image: altdns/web3-bridge:local
+    container_name: web3-bridge
+    restart: "no"
+    depends_on: [helios, ipfs]
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.12
+    environment:
+      ETH_RPC: "http://172.30.53.13:8545"
+      # Base names are proven against Ethereum (any one provider is enough);
+      # Polygon and Solana answers need QUORUM_MIN identical answers from
+      # these independent providers (checked Dec 2026, space-separated)
+      BASE_RPCS: "https://base.gateway.tenderly.co https://base.drpc.org"
+      POLYGON_RPCS: "https://polygon-bor-rpc.publicnode.com https://polygon.gateway.tenderly.co https://polygon.drpc.org"
+      SOLANA_RPCS: "https://solana-rpc.publicnode.com https://api.mainnet-beta.solana.com"
+      QUORUM_MIN: "2"
+      KUBO_GATEWAY: "http://172.30.53.14:8080"
+      GATEWAY_IP: ${LAN_IP}
+      UNS_POL_TLDS: ${UNS_POL_TLDS}
+      UNS_BASE_TLDS: ${UNS_BASE_TLDS}
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+      start_interval: 2s
+
+  # IPFS node. Whole repo in RAM (IPFS_CACHE_GB tmpfs, GC above 3/4 of it);
+  # fresh identity each start. Gateway on :8080 inside the network only.
+  ipfs:
+    image: ipfs/kubo:v0.43.2
+    container_name: ipfs
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.14
+    environment:
+      IPFS_PROFILE: "server"
+      IPFS_CACHE_GB: ${IPFS_CACHE_GB:-4}
+      LOCAL_DOMAIN: ${LOCAL_DOMAIN}
+    command: ["daemon", "--migrate=true", "--enable-gc"]
+    volumes:
+      - ./ipfs/init.sh:/container-init.d/10-altdns.sh:ro
+    tmpfs:
+      - /data/ipfs:size=${IPFS_CACHE_GB:-4}g
+    # RAM store + ~1g for kubo itself
+    mem_limit: ${IPFS_MEM:-5g}
+    # the image's own check, only checked every 2s while starting
+    healthcheck:
+      interval: 30s
+      start_period: 5m
+      start_interval: 2s
+
+  # ---- overlay pod (.20): yggdrasil owns the network namespace; the proxy,
+  # meshnamed, session-router and mycelium join it, so the proxy reaches
+  # every overlay. yggdrasil/start.sh puts a firewall on the whole pod.
+  yggdrasil:
+    build: ./yggdrasil
+    image: altdns/yggdrasil:local
+    container_name: yggdrasil
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.20
+    # names looked up inside the pod (by the proxy) go through Pi-hole
+    dns: [172.30.53.2]
+    ports:
+      - "0.0.0.0:1080:1080"   # SOCKS5 (overlay-proxy)
+      - "0.0.0.0:8118:8118"   # HTTP proxy (overlay-proxy)
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "0"
+    environment:
+      # only these (and the Docker network) may connect to the proxy ports
+      LAN_CIDR: ${LAN_CIDR:?set LAN_CIDR in .env (run setup.sh)}
+      # tls peers: Paris x2, Falkenstein, Amsterdam; tcp: Madrid (nearest)
+      YGG_PEERS: >-
+        tls://62.210.85.80:39575
+        tls://51.15.204.214:54321
+        tls://ygg.mkg20001.io:443
+        tls://5.252.118.13:443
+        tcp://rendezvous.anton.molyboha.me:50421
+    volumes:
+      - ygg-data:/data
+    mem_limit: 128m
+
+  overlay-proxy:
+    build: ./overlay-proxy
+    image: altdns/overlay-proxy:local
+    container_name: overlay-proxy
+    restart: "no"
+    network_mode: "service:yggdrasil"
+    depends_on: [yggdrasil]
+    environment:
+      # only these may use the proxy (plus the Docker network)
+      LAN_CIDR: ${LAN_CIDR:?set LAN_CIDR in .env (run setup.sh)}
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+
+  # .meship: the IPv6 address is decoded from the name.
+  # .meshname: the name encodes a DNS server inside Yggdrasil, which
+  # meshnamed then asks - so it lives in the pod (port 5353 at .20).
+  meshnamed:
+    build: ./meshname
+    image: altdns/meshnamed:local
+    container_name: meshnamed
+    restart: "no"
+    network_mode: "service:yggdrasil"
+    depends_on: [yggdrasil]
+    command: ["meshnamed", "-listenaddr", "0.0.0.0:5353", "-networks", "meshname=::/0"]
+    mem_limit: 64m
+    security_opt: ["no-new-privileges:true"]
+
+  # Session Router (formerly Lokinet) client: .loki / .sesh / .snode.
+  # DNS on .20:53 answers those names with an address in 10.67.0.0/16,
+  # routed through its sr-tun0 inside the pod. Keys and state in RAM.
+  session-router:
+    build: ./session-router
+    image: altdns/session-router:local
+    container_name: session-router
+    restart: "no"
+    network_mode: "service:yggdrasil"
+    depends_on: [yggdrasil]
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    tmpfs:
+      - /data:size=32m
+    mem_limit: 192m
+    security_opt: ["no-new-privileges:true"]
+
+  # Mycelium overlay (400::/7), in the pod so the proxy reaches it.
+  mycelium:
+    build: ./mycelium
+    image: altdns/mycelium:local
+    container_name: mycelium
+    restart: "no"
+    network_mode: "service:yggdrasil"
+    depends_on: [yggdrasil]
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    environment:
+      # ThreeFold's public nodes, TCP over IPv4 (the Docker network has no
+      # IPv6): Germany x2, Belgium, Finland x2 (from the Mycelium README)
+      MYC_PEERS: >-
+        tcp://188.40.132.242:9651
+        tcp://136.243.47.186:9651
+        tcp://185.69.166.7:9651
+        tcp://65.21.231.58:9651
+        tcp://65.109.18.113:9651
+    volumes:
+      - mycelium-data:/data
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "ip -6 addr show dev myc0 | grep -q 'inet6 [45]'"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+      start_interval: 2s
+
+  # ALFIS names (.ygg .anon .srv ...). Its small blockchain lives on SD.
+  alfis:
+    build: ./alfis
+    image: altdns/alfis:local
+    container_name: alfis
+    restart: "no"
+    depends_on:
+      unbound:
+        condition: service_healthy
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.22
+    volumes:
+      - alfis-data:/data
+    mem_limit: 256m
+    security_opt: ["no-new-privileges:true"]
+
+  # GNUnet GNS (.gns.alt, e.g. *.pin.gns.alt) answered as DNS on .24:5353.
+  # Built from the signed GNU release (0.29); everything in RAM.
+  gnunet:
+    build: ./gnunet
+    image: altdns/gnunet:local
+    container_name: gnunet
+    restart: "no"
+    depends_on:
+      unbound:
+        condition: service_healthy
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.24
+    tmpfs:
+      - /data:size=128m,uid=10024,gid=10024,mode=0700
+    mem_limit: 384m
+    security_opt: ["no-new-privileges:true"]
+
+  # Reticulum + MeshChat web UI (https://meshchat.LOCAL_DOMAIN, behind
+  # Caddy with a password - MeshChat itself has no login). The UI (:8000)
+  # listens only on the internal altdns-ui network, where only Caddy is.
+  meshchat:
+    build: ./meshchat
+    image: altdns/meshchat:local
+    container_name: meshchat
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.25
+      altdns-ui:
+        ipv4_address: 172.30.54.25
+    ports:
+      - "0.0.0.0:4242:4242"   # Reticulum transport for home devices (Sideband etc.)
+    environment:
+      MESHCHAT_LISTEN: 172.30.54.25
+      RNS_RPC_KEY: ${RNS_RPC_KEY:?set RNS_RPC_KEY in .env (run setup.sh)}
+      # public TCP entry points from directory.rns.recipes (2026-12-12)
+      RNS_PEERS: >-
+        202.61.243.41:4965
+        193.26.158.230:4965
+        airbarcelona.strangled.net:4242
+        swiss-rns.cl0ud.ch:4242
+    volumes:
+      - meshchat-data:/config
+    tmpfs:
+      - /config/.reticulum/storage:size=64m,uid=10025,gid=10025,mode=0700
+    mem_limit: 256m
+    security_opt: ["no-new-privileges:true"]
+
+  # LXMF message store for home devices, on MeshChat's Reticulum instance.
+  # Only messages sent to it directly (no network-wide syncs), at most 64 MB.
+  lxmd:
+    image: altdns/meshchat:local
+    container_name: lxmd
+    restart: "no"
+    network_mode: "service:meshchat"
+    depends_on: [meshchat]
+    entrypoint: ["/usr/bin/tini", "--"]
+    command: ["start-lxmd"]
+    environment:
+      RNS_RPC_KEY: ${RNS_RPC_KEY}
+      LXMD_NAME: "altdns home"
+      LXMD_STORAGE_MB: "64"
+    volumes:
+      - lxmd-data:/lxmd
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+
+  # Hyphanet (opennet). 1 GB datastore in the Java heap, so the cap is big.
+  # Web UI (FProxy :8888) only via Caddy: https://hyphanet.LOCAL_DOMAIN
+  # (listens only on the internal altdns-ui network, like MeshChat's).
+  hyphanet:
+    build: ./hyphanet
+    image: altdns/hyphanet:local
+    container_name: hyphanet
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.26
+      altdns-ui:
+        ipv4_address: 172.30.54.26
+    environment:
+      HYPHANET_UI_LISTEN: 172.30.54.26
+      HYPHANET_UI_CLIENT: 172.30.54.4    # Caddy
+    volumes:
+      - hyphanet-data:/data
+    tmpfs:
+      - /tmpfs:size=512m,uid=10026,gid=10026,mode=0700
+    # 1792m heap (1g store + node) + JVM overhead + 512m tmpfs
+    mem_limit: 2816m
+    stop_grace_period: 30s
+    security_opt: ["no-new-privileges:true"]
+
+  # ---- retro proxies (phase 6): for old browsers on the LAN. Plain HTTP.
+  # They look names up through Pi-hole, so alternative endings work too.
+  # Set an old browser's HTTP proxy to LAN_IP and the port below.
+
+  # WebOne :8180 - modern HTTPS sites served as plain HTTP 1.x.
+  webone:
+    build:
+      context: ./webone
+      args:
+        LAN_IP: ${LAN_IP}   # pages WebOne makes itself link to this machine
+    image: altdns/webone:local
+    container_name: webone
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.40
+    dns: [172.30.53.2]
+    ports: ["0.0.0.0:8180:8180"]
+    volumes:
+      - webone-data:/etc/webone.conf.d   # its CA for old-browser HTTPS
+    tmpfs:
+      - /tmp:size=128m,uid=10040,gid=10040
+    mem_limit: 384m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # WRP :8181 - pages rendered by Chromium into clickable images / simple HTML.
+  wrp:
+    build: ./wrp
+    image: altdns/wrp:local
+    container_name: wrp
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.41
+    dns: [172.30.53.2]
+    ports: ["0.0.0.0:8181:8181"]
+    shm_size: 256m
+    tmpfs:
+      - /tmp:size=256m,uid=10041,gid=10041
+    mem_limit: 1g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Browservice :8182 - a full Chromium on the Pi, streamed as images.
+  browservice:
+    build: ./browservice
+    image: altdns/browservice:local
+    container_name: browservice
+    restart: "no"
+    # incognito (no --data-dir): nothing is written to disk
+    command: ["/opt/browservice/AppRun", "--vice-opt-http-listen-addr=0.0.0.0:8182",
+              "--chromium-args=no-sandbox", "--window-limit=4",
+              "--start-page=http://frogfind.${LOCAL_DOMAIN}/"]
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.42
+    dns: [172.30.53.2]
+    ports: ["0.0.0.0:8182:8182"]
+    shm_size: 256m
+    tmpfs:
+      - /tmp:size=256m
+      - /home/browservice:size=64m,uid=10042,gid=10042
+    mem_limit: 1280m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # WaybackProxy :8183 - the web as archive.org saved it on WAYBACK_DATE.
+  waybackproxy:
+    build: ./waybackproxy
+    image: altdns/waybackproxy:local
+    container_name: waybackproxy
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.43
+    ports: ["0.0.0.0:8183:8183"]
+    environment:
+      WAYBACK_DATE: ${WAYBACK_DATE:-20011025}
+    mem_limit: 128m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # FrogFind - text-only search, via Caddy: http://frogfind.LOCAL_DOMAIN
+  frogfind:
+    build: ./frogfind
+    image: altdns/frogfind:local
+    container_name: frogfind
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.44
+    dns: [172.30.53.2]
+    mem_limit: 128m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # One-shot: creates the root CA, limited to names under LOCAL_DOMAIN.
+  ca-init:
+    build: ./ca-init
+    image: altdns/ca-init:local
+    profiles: ["setup"]
+    network_mode: none
+    environment:
+      LOCAL_DOMAIN: ${LOCAL_DOMAIN}
+      CA_NAME: ${CA_NAME:-altdns}
+    volumes:
+      - ca:/ca
+
+  # HTTPS for *.LOCAL_DOMAIN, certificates signed by the local root.
+  caddy:
+    build: ./caddy
+    image: altdns/caddy:local
+    container_name: caddy
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.4
+      altdns-ui:
+        ipv4_address: 172.30.54.4
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    environment:
+      LOCAL_DOMAIN: ${LOCAL_DOMAIN}
+      LAN_IP: ${LAN_IP}
+      CA_NAME: ${CA_NAME:-altdns}
+      UI_USER: ${UI_USER:-admin}
+      UI_HASH: ${UI_HASH}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/pac:/srv/pac:ro
+      - ca:/ca:ro
+      - caddy-data:/data
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
