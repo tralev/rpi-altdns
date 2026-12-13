@@ -62,6 +62,8 @@ line in `/boot/firmware/cmdline.txt` and reboot.
 | `HELIOS_CHECKPOINT` | Ethereum checkpoint for the light client's first start | fetched |
 | `HNS_TLDS`, `UNS_*_TLDS`, `ALFIS_TLDS` | Which endings go to which resolver | lists from Dec 2026 |
 | `WAYBACK_DATE` | Date WaybackProxy shows the web from | `20011025` |
+| `COMPOSE_PROFILES` | Optional parts, comma-separated: `search` (see [Optional: search](#optional-search)) | empty |
+| `YACY_STORE`, `YACY_HEAP`, `YACY_MEM`, ... | YaCy's index on disk or in RAM, and its memory (only with `search`) | `disk`, `1024m`, `1536m` |
 
 Values can also be given on the command line the first time:
 `LAN_IP=192.168.1.20 LOCAL_DOMAIN=home.arpa bash setup.sh`.
@@ -126,7 +128,8 @@ identities and the root certificate are created on the machine itself.
 - **Web interfaces without a login of their own** (MeshChat, Hyphanet) sit
   on an internal Docker network (`altdns-ui`) that only Caddy shares, and
   Caddy asks for the web login. The retro browsers cannot reach them
-  directly.
+  directly. YaCy (optional) has a password of its own, random, which only
+  Caddy uses, and it answers only Caddy and SearXNG.
 - **Local certificates.** The root certificate may only sign names under
   `LOCAL_DOMAIN`, so even a stolen key could not impersonate other sites.
 - **Blockchain names** are proven or majority-checked as described below;
@@ -144,9 +147,35 @@ identities and the root certificate are created on the machine itself.
 | `https://meshchat.<LOCAL_DOMAIN>` | Reticulum MeshChat (web login) |
 | `https://hyphanet.<LOCAL_DOMAIN>` | Hyphanet (web login) |
 | `http://vitalik.eth` and other blockchain names | Their websites, from IPFS |
+| `https://search.<LOCAL_DOMAIN>` | SearXNG (optional `search` part) |
+| `https://yacy.<LOCAL_DOMAIN>` | YaCy admin (optional, web login) |
 
 The web login is in `ui-password.txt`; change it with
 `sh set-ui-login.sh <user>` (or `--random`).
+
+## Optional: search
+
+Off by default. `COMPOSE_PROFILES=search` in `.env`, then
+`bash setup.sh` and `sudo sh systemd/install.sh`, adds two containers
+(about 2 GB more RAM):
+
+- **SearXNG** at `https://search.<LOCAL_DOMAIN>` (and plain `http://` for
+  old browsers). It asks public search engines for you, without cookies or
+  your browser's details, and adds results from the local YaCy. No login,
+  nothing kept on disk. Search only YaCy with `!yl <words>`.
+- **YaCy**, a private crawler for the sites no public engine has: Yggdrasil,
+  Mycelium, `.loki`, ALFIS and meshname sites (fetched through the overlay
+  proxy), `.eth` and Handshake sites. It starts from `yacy/seeds.txt` (edit
+  freely), follows each site 3 links deep (`YACY_CRAWL_DEPTH`), and visits
+  them again weekly. Its peer-to-peer index sharing is off and stays off
+  (`yacy/start.sh` sets it at every start), so it neither sends your index
+  to strangers nor crawls for them. Admin pages: `https://yacy.<LOCAL_DOMAIN>`
+  with the web login.
+
+YaCy writes to disk while it crawls. On an SD card set `YACY_STORE=ram`: the
+index lives in RAM (`YACY_RAM_SIZE`, raise `YACY_MEM` by the same amount),
+is loaded from disk at start and written back once at a clean stop, so a
+power cut loses only what was crawled since it started.
 
 ## How blockchain names are checked
 

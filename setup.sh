@@ -130,7 +130,7 @@ while IFS= read -r line; do
   case "$line" in [A-Z]*=*) k=${line%%=*}; grep -q "^$k=" .env || { echo "$line" >> .env; ok "added new setting $k"; } ;; esac
 done < env.example
 # values given on the command line win
-for k in LAN_IP LAN_CIDR BIND_IP LOCAL_DOMAIN CA_NAME TZ IPFS_CACHE_GB IPFS_MEM; do
+for k in LAN_IP LAN_CIDR BIND_IP LOCAL_DOMAIN CA_NAME TZ IPFS_CACHE_GB IPFS_MEM COMPOSE_PROFILES; do
   [ -n "${!k:-}" ] && setkv "$k" "${!k}"
 done
 
@@ -162,10 +162,27 @@ if ! getkv RNS_RPC_KEY | grep -Eq '^[0-9a-f]{64}$'; then
   setkv RNS_RPC_KEY "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
   ok "made RNS_RPC_KEY (MeshChat and the message store share it)"
 fi
+# optional parts (COMPOSE_PROFILES, comma-separated)
+PROFILES=$(getkv COMPOSE_PROFILES | tr -d "\"' ")
+for p in ${PROFILES//,/ }; do
+  case "$p" in
+    search)
+      ok "optional part: search (SearXNG + YaCy, about 2 GB more RAM)"
+      if ! getkv SEARXNG_SECRET | grep -Eq '^[0-9a-f]{64}$'; then
+        setkv SEARXNG_SECRET "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"; ok "made SEARXNG_SECRET"
+      fi
+      if ! getkv YACY_ADMIN_PW | grep -Eq '^[A-Za-z0-9]{24,}$'; then
+        setkv YACY_ADMIN_PW "$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)"
+        ok "made YaCy's admin password (Caddy logs in to YaCy with it; you only need the web login)"
+      fi
+      setkv YACY_AUTH "$(printf 'admin:%s' "$(getkv YACY_ADMIN_PW)" | base64 -w0)" ;;
+    *) bad "COMPOSE_PROFILES: unknown part '$p' (known: search)"; exit 1 ;;
+  esac
+done
 LOCAL_DOMAIN=$(getkv LOCAL_DOMAIN)
 echo "$LOCAL_DOMAIN" | grep -Eq '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$' \
   || { bad "LOCAL_DOMAIN '$LOCAL_DOMAIN' is not a valid lower-case domain (e.g. home.arpa)"; exit 1; }
-for k in LAN_IP LAN_CIDR BIND_IP LOCAL_DOMAIN CA_NAME TZ IPFS_CACHE_GB IPFS_MEM; do printf '        %-13s %s\n' "$k" "$(getkv $k)"; done
+for k in LAN_IP LAN_CIDR BIND_IP LOCAL_DOMAIN CA_NAME TZ IPFS_CACHE_GB IPFS_MEM COMPOSE_PROFILES; do printf '        %-16s %s\n' "$k" "$(getkv $k)"; done
 
 step "Generated files"
 sed "s/@LAN_IP@/$LAN_IP/g" caddy/pac/proxy.pac.in > caddy/pac/proxy.pac
@@ -178,7 +195,11 @@ docker compose config -q && ok "compose.yaml + .env are valid" || { bad "docker 
 # ------------------------------------------------------------------- build
 step "Building images (on a Raspberry Pi 5: 30-60 minutes the first time; GNUnet compiles from source)"
 docker compose pull pihole ipfs
-docker compose --profile setup build   # all images, including the one-shot ca-init
+# all images, including the one-shot ca-init and the optional parts in use
+# (a --profile option replaces COMPOSE_PROFILES, so both are listed)
+set -- --profile setup
+for p in ${PROFILES//,/ }; do set -- "$@" --profile "$p"; done
+docker compose "$@" build
 ok "images built"
 
 step "Ethereum checkpoint for Helios"
@@ -225,3 +246,6 @@ Next:
 Pages: https://pihole.$LOCAL_DOMAIN  https://meshchat.$LOCAL_DOMAIN  http://frogfind.$LOCAL_DOMAIN ...
 Web login: see ui-password.txt in this folder.
 EOF
+case ",$PROFILES," in *,search,*)
+  echo "Search: https://search.$LOCAL_DOMAIN (also http:// for old browsers), YaCy admin https://yacy.$LOCAL_DOMAIN" ;;
+esac

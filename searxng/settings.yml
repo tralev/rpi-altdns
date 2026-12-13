@@ -1,0 +1,60 @@
+# SearXNG settings for altdns: everything not set here keeps SearXNG's
+# defaults (use_default_settings). The secret key comes from SEARXNG_SECRET
+# in .env (made by setup.sh).
+use_default_settings: true
+
+general:
+  instance_name: "altdns search"
+  enable_metrics: false
+  # Wikipedia, Wikidata and OpenStreetMap answer only clients that name a
+  # contact (their rule): set SEARXNG_CONTACT_URL in .env (e.g. a mailto: or
+  # a page of yours) to turn them on. Empty = those three stay off.
+
+server:
+  secret_key: "set-by-SEARXNG_SECRET"
+  # home network only: no rate limiter, so no Valkey/Redis is needed
+  limiter: false
+  public_instance: false
+  # result images are fetched by this machine, not by your browser
+  image_proxy: true
+  # POST keeps search words out of browser history and server logs
+  method: "POST"
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  # html for people, json so other tools here can use it
+  formats:
+    - html
+    - json
+
+ui:
+  default_theme: simple
+  # works without JavaScript, so old browsers can use http://search.<domain>
+  infinite_scroll: false
+
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 12.0
+
+engines:
+  # The local YaCy: an index of overlay and alternative-namespace sites
+  # (Yggdrasil, Mycelium, .loki, ALFIS, meshname, .eth, Handshake) that no
+  # public search engine has. Search it alone with "!yl <words>".
+  - name: yacy local
+    engine: yacy
+    shortcut: yl
+    categories: general
+    search_type: text
+    search_mode: local
+    base_url: http://172.30.54.27:8090
+    # plain http inside this machine (SearXNG allows https only by default)
+    enable_http: true
+    timeout: 6.0
+    disabled: false
+
+  # Tor-only engines: Tor is not part of altdns, so do not even load them
+  - name: ahmia
+    inactive: true
+  - name: torch
+    inactive: true

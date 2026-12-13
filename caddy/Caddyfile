@@ -65,6 +65,25 @@ hyphanet.{$LOCAL_DOMAIN} {
 	reverse_proxy 172.30.54.26:8888
 }
 
+# Optional search (COMPOSE_PROFILES=search in .env; without it these two
+# names just answer 502).
+# SearXNG: no login (it changes nothing); https, and plain http for old browsers.
+search.{$LOCAL_DOMAIN}, http://search.{$LOCAL_DOMAIN} {
+	import local_tls
+	reverse_proxy 172.30.53.28:8080
+}
+
+# YaCy admin: the web login first, then Caddy logs in to YaCy itself with
+# YaCy's own admin password (YACY_AUTH in .env), so there is one login.
+# YaCy listens only for Caddy and SearXNG.
+yacy.{$LOCAL_DOMAIN} {
+	import local_tls
+	import ui_login
+	reverse_proxy 172.30.54.27:8090 {
+		header_up Authorization "Basic {$YACY_AUTH}"
+	}
+}
+
 # Retro pages - plain HTTP on purpose: old browsers cannot do modern TLS.
 http://frogfind.{$LOCAL_DOMAIN} {
 	reverse_proxy 172.30.53.44:8080

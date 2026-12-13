@@ -36,21 +36,23 @@ const T=[
   ['caddy','pihole, web3-bridge, ipfs and every page it serves',128],
   ['overlay-proxy','yggdrasil (pod), session-router, meshnamed',128],
   ['webone','pihole',384],['wrp','pihole',1024],['browservice','pihole',1280],
-  ['frogfind','pihole',128],['waybackproxy','',128]]]
+  ['frogfind','pihole',128],['waybackproxy','',128]]],
+ ['Optional · search (COMPOSE_PROFILES=search), started with tier 3','t3',[
+  ['searxng','pihole',256],['yacy','pihole, overlay-proxy',1536]],1]
 ];
 const W=1120,TOP=150,RH=28,TH=40,NX=16,DX=150,BX=560,BW=440,MAX=5120;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=m=>m>=1024?(m/1024).toFixed(m%1024?2:0).replace(/\.?0+$/,'')+' GB':m+' MB';
-let yy=TOP,out='',n=0,sum=0;
-for(const [t,c,rows] of T){
-  out+=`<text class='tier' x='${NX}' y='${yy+24}' style='fill:var(--${c})'>${esc(t)}</text>`; yy+=TH;
+let yy=TOP,out='',n=0,sum=0,osum=0;
+for(const [t,c,rows,opt] of T){
+  out+=`<text class='tier' x='${NX}' y='${yy+24}' style='fill:var(--${opt?'mut':c})'>${esc(t)}</text>`; yy+=TH;
   for(const [nm,dep,mb] of rows){
-    n++; sum+=mb;
+    if(opt) osum+=mb; else {n++; sum+=mb;}
     const w=Math.max(2,mb/MAX*BW);
     out+=`<line class='grid' x1='${NX}' x2='${BX+BW+100}' y1='${yy+RH}' y2='${yy+RH}'/>`
       +`<text class='nm' x='${NX}' y='${yy+18}'>${esc(nm)}</text>`
       +`<text class='dep' x='${DX}' y='${yy+18}'>${dep?'after '+esc(dep):'starts at once'}</text>`
-      +`<rect x='${BX}' y='${yy+7}' width='${w}' height='14' fill='var(--${c})'/>`
+      +`<rect x='${BX}' y='${yy+7}' width='${w}' height='14' fill='${opt?'none':`var(--${c})`}' stroke='var(--${c})' stroke-dasharray='${opt?'4 2':'0'}'/>`
       +`<text class='val' x='${BX+w+8}' y='${yy+18}'>${fmt(mb)}</text>`;
     yy+=RH;
   }
@@ -60,9 +62,10 @@ const head=`<text class='title' x='${NX}' y='38'>altdns: start order and memory 
 <text class='lead' x='${NX}' y='62'>systemd starts each of the ${n} containers once the containers it needs are running (and healthy, where they have a health check): systemd/deps.conf.</text>
 <text class='lead' x='${NX}' y='80'>Bars: the container's hard memory cap from compose.yaml; RAM caches (IPFS, Freedom Names, Hyphanet) count inside it.</text>
 <text class='ax' x='${BX}' y='${TOP-38}' style='font-weight:600'>memory cap</text>`;
-const foot=`<text class='lead' x='${NX}' y='${yy+32}'>Caps add up to ${(sum/1024).toFixed(1)} GB: the worst case, if every container hit its cap at once. In practice about 3-4 GB are in use. On an 8 GB machine,</text>
-<text class='lead' x='${NX}' y='${yy+50}'>set IPFS_CACHE_GB=1 and IPFS_MEM=2g. Measured on a Raspberry Pi 5 (Dec 2026, 21 of these containers): DNS answers 54 s after power-on, all ready at 69 s.</text>`;
-const H=yy+70, g=document.getElementById('g');
+const foot=`<text class='lead' x='${NX}' y='${yy+32}'>Caps add up to ${(sum/1024).toFixed(1)} GB (+${(osum/1024).toFixed(2).replace(/0$/,'')} GB with search): the worst case, if every container hit its cap at once. In practice about 3-4 GB</text>
+<text class='lead' x='${NX}' y='${yy+50}'>are in use. On an 8 GB machine, set IPFS_CACHE_GB=1 and IPFS_MEM=2g. Measured on a Raspberry Pi 5 (Dec 2026, 21 of these containers, without search):</text>
+<text class='lead' x='${NX}' y='${yy+68}'>DNS answers 54 s after power-on, all ready at 69 s.</text>`;
+const H=yy+88, g=document.getElementById('g');
 g.setAttribute('viewBox',`0 0 ${W} ${H}`);g.setAttribute('width',W);g.setAttribute('height',H);
 g.innerHTML=head+axis+out+foot;
 document.title=`altdns boot (${W}x${H})`;

@@ -21,6 +21,7 @@ text{font-family:"Segoe UI",Inter,system-ui,sans-serif;fill:var(--ink)}
 .n.p rect{fill:var(--ink);stroke:var(--ink)}
 .n.p text{fill:var(--bg)}
 .n.x rect{stroke-dasharray:4 3;stroke:var(--mut)}
+.n.o rect{fill:var(--panel);stroke:var(--ink);stroke-dasharray:5 3}
 .e{fill:none;stroke-width:1.6}
 .e.dns{stroke:var(--dns)}.e.web{stroke:var(--web)}.e.overlay{stroke:var(--ovl)}.e.retro{stroke:var(--ret)}.e.ui{stroke:var(--ui);stroke-dasharray:6 3}
 .leg{font-size:13px}
@@ -65,6 +66,9 @@ const N=[
 ['wrp','c1',19,19,'c','wrp · .41','pages as images'],
 ['bsvc','c1',20,20,'c','browservice · .42','remote Chromium'],
 ['wayback','c1',21,21,'c','waybackproxy · .43','the web of 2001'],
+['searxng','c2',22,22,'o','searxng · .28','metasearch'],
+['yacy','c2',23,23,'o','yacy · .27','private crawler + index'],
+['engines','out',22,22,'x','Public search engines','asked without cookies'],
 ['q9','out',0,0,'x','Quad9 · OpenNIC','DNS over TLS · OpenNIC resolvers'],
 ['fnnet','out',1,1,'x','Freedom Names DHT','+ BCH Electrum'],
 ['hns','out',2,2,'x','Handshake peers','headers only, in RAM'],
@@ -95,7 +99,8 @@ const E=[
 ['laptop','pprox','overlay'],['pprox','oproxy','overlay'],['oproxy','ygg','overlay',{gx:684}],['oproxy','sr','overlay',{gx:684}],['oproxy','myc','overlay',{gx:684}],
 ['ygg','yggnet','overlay'],['sr','session','overlay'],['myc','mycnet','overlay'],
 ['retropc','pretro','retro'],['pretro','webone','retro'],['pretro','wrp','retro'],['pretro','bsvc','retro'],['pretro','wayback','retro'],
-['webone','webx','retro'],['wrp','webx','retro'],['bsvc','webx','retro'],['wayback','archive','retro']
+['webone','webx','retro'],['wrp','webx','retro'],['bsvc','webx','retro'],['wayback','archive','retro'],
+['caddy','searxng','web',{gx:482}],['caddy','yacy','ui',{gx:474}],['searxng','engines','web'],['searxng','yacy','web',{gx:690}],['yacy','oproxy','overlay',{gx:698}]
 ];
 const cy=r=>y(r)+BH/2;
 const route=(a,b,o={})=>{
@@ -106,15 +111,16 @@ const route=(a,b,o={})=>{
 };
 const col={dns:'dns',web:'web',overlay:'ovl',retro:'ret',ui:'ui'};
 const mk=Object.entries(col).map(([f,v])=>`<marker id='m-${f}' viewBox='0 0 10 10' refX='1' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='var(--${v})'/></marker>`).join('');
-const DH=y(22)+14, W=1120, H=DH+90;
+const DH=y(24)+14, W=1120, H=DH+90;
 const head=`<text class='title' x='16' y='38'>altdns: traffic flows</text>
 <text class='lead' x='16' y='62'>One small Linux machine (LAN_IP) answers DNS for the home and serves pages, an overlay proxy and retro proxies. Ports listen on IPv4 only;</text>
-<text class='lead' x='16' y='80'>nothing is forwarded from the internet. The overlay pod, WebOne, WRP, Browservice and FrogFind also look names up through Pi-hole (not drawn).</text>`;
+<text class='lead' x='16' y='80'>nothing is forwarded from the internet. The overlay pod, the retro proxies, FrogFind, SearXNG and YaCy also look names up through Pi-hole (not drawn).</text>`;
 const frames=`<text class='flab' x='16' y='${TOP+20}'>Your home network</text>
 <rect class='frame' x='160' y='${TOP}' width='732' height='${DH-TOP-6}'/><text class='flab' x='176' y='${TOP+20}'>This machine · LAN_IP</text>
 <rect class='frame' x='300' y='${TOP+30}' width='582' height='${DH-TOP-42}' style='stroke-dasharray:6 4'/><text class='flab' x='316' y='${TOP+50}'>Docker network altdns · 172.30.53.0/24</text>
 <rect class='frame' x='492' y='${y(13)-6}' width='186' height='${5*R+2}' style='stroke:var(--ovl)'/><text class='flab' x='500' y='${y(18)+10}' style='fill:var(--ovl)'>overlay pod: one network, one firewall</text>
-<text class='flab' x='906' y='${TOP+20}'>Outside networks</text>`;
+<text class='flab' x='906' y='${TOP+20}'>Outside networks</text>
+<text class='flab' x='316' y='${y(22)+16}'>optional part "search"</text><text class='sub' x='316' y='${y(22)+31}'>COMPOSE_PROFILES=search</text>`;
 const edges=E.map(([a,b,f,o])=>`<path class='e ${f}' d='${route(byId[a],byId[b],o)}' marker-end='url(#m-${f})'/>`).join('');
 const nodes=N.map(n=>`<g class='n ${n.t}'><rect x='${n.x}' y='${n.top}' width='${n.w}' height='${n.bot-n.top}' rx='3'/><text class='nm' x='${n.x+10}' y='${n.top+(n.sub.length?15:24)}'>${esc(n.nm)}</text>${n.sub.map((s,i)=>`<text class='sub' x='${n.x+10}' y='${n.top+30+i*14}'>${esc(s)}</text>`).join('')}</g>`).join('');
 const L=[['dns','DNS'],['web','Web pages (Caddy)'],['ui','Web UI with login, internal network altdns-ui'],['overlay','Overlay proxy, Reticulum'],['retro','Retro proxies']];

@@ -25,6 +25,11 @@ render > "$U/altdns@.service"
 chmod 644 "$U/altdns@.service"
 chmod 755 "$SRC/wait-ready.sh"
 
+# optional services (deps.conf "profile=<name>") are installed only when
+# <name> is in COMPOSE_PROFILES in .env, e.g. COMPOSE_PROFILES=search
+PROFILES=$(sed -n 's/^COMPOSE_PROFILES=//p' "$DIR/.env" | tail -n1 | tr -d "\"'" | tr ',' ' ')
+enabled() { for p in $PROFILES; do [ "$p" = "$1" ] && return 0; done; return 1; }
+
 # remove drop-ins from an earlier run, then write them again
 rm -rf "$U"/altdns@*.service.d
 WANTS=""
@@ -33,6 +38,15 @@ trap 'rm -rf "$PODDIR"' EXIT
 while IFS=: read -r svc deps; do
   case "$svc" in ''|\#*) continue ;; esac
   svc=$(echo "$svc" | tr -d ' ')
+  skip=0
+  for dep in $deps; do
+    [ "${dep#profile=}" != "$dep" ] && ! enabled "${dep#profile=}" && skip=1
+  done
+  if [ "$skip" = 1 ]; then
+    # switched off: make sure an earlier install does not keep it running
+    systemctl stop "altdns@$svc.service" 2>/dev/null || true
+    echo "skipping $svc (profile not in COMPOSE_PROFILES)"; continue
+  fi
   WANTS="$WANTS altdns@$svc.service"
   d="$U/altdns@$svc.service.d"
   mkdir -p "$d"
@@ -40,7 +54,9 @@ while IFS=: read -r svc deps; do
   {
     echo "[Unit]"
     for dep in $deps; do
-      if [ "${dep#ready=}" != "$dep" ]; then
+      if [ "${dep#profile=}" != "$dep" ]; then
+        :   # handled above
+      elif [ "${dep#ready=}" != "$dep" ]; then
         READY=${dep#ready=}
       elif [ "$dep" = pod ] || [ "${dep#pod=}" != "$dep" ]; then
         # shares another container's network ("pod" = yggdrasil's):

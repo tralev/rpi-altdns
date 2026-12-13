@@ -1,0 +1,18 @@
+# Where YaCy starts crawling: one URL per line. Each site is crawled on its
+# own host only (up to YACY_CRAWL_DEPTH links deep, 2000 pages), on the first
+# start and again once a week. Edit freely. All of these answered and were
+# indexed on 2026-12-13.
+# Overlay addresses go through the overlay proxy automatically.
+
+# Yggdrasil (from yggdrasil-network.github.io/services.html)
+http://[200:b48d:469e:c7c7:3e13:c41d:ba4d:d2b8]/
+http://[21e:a51c:885b:7db0:166e:927:98cd:d186]/
+http://[222:a8e4:50cd:55c:788e:b0a5:4e2f:a92c]/
+http://[21a:34aa:c782:3ad2:1bf8:73f8:141:66e8]/
+http://[300:8101:e046:d91e::5]/
+
+# ENS (.eth), served from IPFS by web3-bridge
+http://vitalik.eth/
+
+# Handshake
+http://welcome/

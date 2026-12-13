@@ -46,6 +46,7 @@ volumes:
   mycelium-data: # Mycelium node key (your 400::/7 address comes from it)
   hyphanet-data: # Hyphanet node identity + freenet.ini (store is in RAM)
   webone-data:   # WebOne's own CA for old browsers (kept so it stays the same)
+  yacy-data:     # YaCy index (profile "search"; with YACY_STORE=ram only a copy saved at stop)
 
 services:
   # Normal (ICANN) DNS: forwards to Quad9 over DNS-over-TLS.
@@ -549,6 +550,82 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  # ---- optional: search (COMPOSE_PROFILES=search in .env) ----------------
+
+  # SearXNG - metasearch for the home: https://search.LOCAL_DOMAIN (also plain
+  # http:// for old browsers). Asks public engines without cookies or profile,
+  # plus the local YaCy. Nothing kept on disk.
+  searxng:
+    build: ./searxng
+    image: altdns/searxng:local
+    container_name: searxng
+    profiles: ["search"]
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.28
+      altdns-ui:
+        ipv4_address: 172.30.54.28   # to reach YaCy, which listens only there for it
+    dns: [172.30.53.2]
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-}
+      SEARXNG_CONTACT_URL: ${SEARXNG_CONTACT_URL:-}
+    # in RAM instead of the image's anonymous volumes (those would keep an
+    # old settings.yml when the container is recreated)
+    tmpfs:
+      - /etc/searxng:size=1m,uid=977,gid=977
+      - /var/cache/searxng:size=64m,uid=977,gid=977
+      - /tmp:size=32m,uid=977,gid=977
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    mem_limit: 256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # YaCy - private crawler + index of overlay and alternative-namespace sites
+  # (start list: yacy/seeds.txt). No peer-to-peer ("Robinson" mode, enforced
+  # by yacy/start.sh at every start). Admin UI only via Caddy, with the web
+  # login: https://yacy.LOCAL_DOMAIN. Only Caddy, SearXNG and the container
+  # itself are let in (serverClient), although it is on the altdns network
+  # too, for crawling.
+  yacy:
+    build: ./yacy
+    image: altdns/yacy:local
+    container_name: yacy
+    profiles: ["search"]
+    restart: "no"
+    networks:
+      altdns:
+        ipv4_address: 172.30.53.27
+      altdns-ui:
+        ipv4_address: 172.30.54.27
+    dns: [172.30.53.2]
+    environment:
+      YACY_STORE: ${YACY_STORE:-disk}
+      YACY_HEAP: ${YACY_HEAP:-1024m}
+      YACY_DISK_MB: ${YACY_DISK_MB:-4096}
+      YACY_CRAWL_DEPTH: ${YACY_CRAWL_DEPTH:-3}
+      YACY_ADMIN_PW: ${YACY_ADMIN_PW:-}
+      ALFIS_TLDS: ${ALFIS_TLDS}
+    volumes:
+      - yacy-data:/store
+      - ./yacy/seeds.txt:/etc/yacy/seeds.txt:ro
+    # used only with YACY_STORE=ram; counts against mem_limit while filled
+    tmpfs:
+      - /ram:size=${YACY_RAM_SIZE:-3g},uid=10027,gid=10027,mode=0750
+      - /tmp:size=128m,uid=10027,gid=10027
+    # heap + JVM overhead (+ the RAM index with YACY_STORE=ram)
+    mem_limit: ${YACY_MEM:-1536m}
+    stop_grace_period: 30s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "-m", "5", "http://127.0.0.1:8090/index.html"]
+      interval: 30s
+      timeout: 6s
+      start_period: 5m
+      start_interval: 5s
+
   # One-shot: creates the root CA, limited to names under LOCAL_DOMAIN.
   ca-init:
     build: ./ca-init
@@ -581,6 +658,7 @@ services:
       CA_NAME: ${CA_NAME:-altdns}
       UI_USER: ${UI_USER:-admin}
       UI_HASH: ${UI_HASH}
+      YACY_AUTH: ${YACY_AUTH:-}   # YaCy's admin login, sent on after the web login
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/pac:/srv/pac:ro
